@@ -1,23 +1,49 @@
-"""Send a conversation to the local Ollama model and return its text reply.
+"""Send a conversation to the local Ollama model.
 
-Ollama keeps no memory of its own. Whatever is in `messages` is the whole
-conversation for this call. A message is a dict with "role" and "content".
+Without tools, the model can only reply with text.
+With tools, it may reply with text or with a tool call. A tool call is a
+request. This file does not run the tool. tools.py does that.
 """
 
 import sys
+from dataclasses import dataclass, field
 
 from ollama import chat
 
 from config import MODEL, TEMPERATURE
 
 
-def complete(messages: list[dict]) -> str:
-    response = chat(
-        model=MODEL,
-        messages=messages,
-        options={"temperature": TEMPERATURE},
-    )
-    return response.message.content
+@dataclass
+class ToolCall:
+    name: str
+    arguments: dict
+
+
+@dataclass
+class ModelReply:
+    content: str
+    tool_calls: list[ToolCall] = field(default_factory=list)
+
+
+def complete(messages: list[dict], tools: list[dict] | None = None) -> ModelReply:
+    kwargs = {
+        "model": MODEL,
+        "messages": messages,
+        "options": {"temperature": TEMPERATURE},
+    }
+    if tools:
+        kwargs["tools"] = tools
+    response = chat(**kwargs)
+    message = response.message
+    calls = []
+    for call in message.tool_calls or []:
+        calls.append(
+            ToolCall(
+                name=call.function.name,
+                arguments=dict(call.function.arguments or {}),
+            )
+        )
+    return ModelReply(content=message.content or "", tool_calls=calls)
 
 
 def main() -> None:
@@ -25,7 +51,7 @@ def main() -> None:
     if not prompt:
         prompt = "In one sentence, what is a coding agent?"
     reply = complete([{"role": "user", "content": prompt}])
-    print(reply)
+    print(reply.content)
 
 
 if __name__ == "__main__":
