@@ -23,6 +23,7 @@ class ToolCall:
 class ModelReply:
     content: str
     tool_calls: list[ToolCall] = field(default_factory=list)
+    message: dict = field(default_factory=dict)
 
 
 def complete(messages: list[dict], tools: list[dict] | None = None) -> ModelReply:
@@ -43,7 +44,20 @@ def complete(messages: list[dict], tools: list[dict] | None = None) -> ModelRepl
                 arguments=dict(call.function.arguments or {}),
             )
         )
-    return ModelReply(content=message.content or "", tool_calls=calls)
+    assistant = {"role": "assistant", "content": message.content or ""}
+    if calls:
+        assistant["tool_calls"] = [
+            {
+                "type": "function",
+                "function": {"name": call.name, "arguments": call.arguments},
+            }
+            for call in calls
+        ]
+    return ModelReply(
+        content=message.content or "",
+        tool_calls=calls,
+        message=assistant,
+    )
 
 
 def main() -> None:
