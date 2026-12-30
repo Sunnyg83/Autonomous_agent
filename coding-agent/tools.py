@@ -12,7 +12,6 @@ from pydantic import BaseModel, Field, ValidationError
 
 from config import TEST_TIMEOUT_SECONDS, WORKSPACE
 
-PROTECTED_FILES = {"test_calculator.py"}
 SKIP_NAMES = {"__pycache__", ".pytest_cache"}
 
 
@@ -111,9 +110,14 @@ def read_file(path: str) -> str:
     return target.read_text(encoding="utf-8")
 
 
+def is_test_path(path: Path) -> bool:
+    relative = path.resolve().relative_to(WORKSPACE.resolve())
+    return "tests" in relative.parts or path.name.startswith("test_")
+
+
 def write_file(path: str, content: str) -> str:
     target = resolve_in_workspace(path)
-    if target.name in PROTECTED_FILES or target.name.startswith("test_"):
+    if is_test_path(target):
         raise ValueError(f"Refusing to modify test file: {path}")
     target.parent.mkdir(parents=True, exist_ok=True)
     if not target.parent.resolve().is_relative_to(WORKSPACE.resolve()):
