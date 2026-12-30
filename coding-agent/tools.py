@@ -1,7 +1,7 @@
-"""The four actions the model is allowed to request.
+"""The actions the model is allowed to request.
 
 The model only names a tool and its arguments. These functions are the code
-that actually reads the disk, writes a file, or runs pytest.
+that actually reads the disk, writes a file, searches, or runs pytest.
 """
 
 import subprocess
@@ -24,6 +24,14 @@ class WriteFileArgs(BaseModel):
     content: str
 
 
+class ListDirArgs(BaseModel):
+    path: str = "."
+
+
+class SearchFilesArgs(BaseModel):
+    query: str = Field(min_length=1)
+
+
 TOOL_SCHEMAS = [
     {
         "type": "function",
@@ -36,6 +44,39 @@ TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            "name": "list_dir",
+            "description": "List the folders and files in one workspace directory.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Directory path relative to the workspace. Use . for the workspace root.",
+                    }
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_files",
+            "description": "Search workspace files for a text query and return matching paths and line numbers.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Text to find, such as a function name from a failing test.",
+                    }
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "read_file",
             "description": "Read the full text of one file inside the workspace.",
             "parameters": {
@@ -43,7 +84,7 @@ TOOL_SCHEMAS = [
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "File path relative to the workspace, such as calculator.py.",
+                        "description": "File path relative to the workspace, such as shop/pricing.py.",
                     }
                 },
                 "required": ["path"],
@@ -60,7 +101,7 @@ TOOL_SCHEMAS = [
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "File path relative to the workspace, such as calculator.py.",
+                        "description": "File path relative to the workspace, such as shop/pricing.py.",
                     },
                     "content": {
                         "type": "string",
@@ -101,6 +142,47 @@ def list_files() -> str:
     if not names:
         return "The workspace is empty."
     return "\n".join(names)
+
+
+def should_skip(path: Path) -> bool:
+    return any(part in SKIP_NAMES for part in path.parts)
+
+
+def list_dir(path: str = ".") -> str:
+    target = resolve_in_workspace(path)
+    if not target.is_dir():
+        raise ValueError(f"Directory not found: {path}")
+    workspace = WORKSPACE.resolve()
+    names = []
+    for item in sorted(target.iterdir()):
+        if should_skip(item):
+            continue
+        relative = str(item.relative_to(workspace))
+        names.append(relative + "/" if item.is_dir() else relative)
+    if not names:
+        return f"{path} is empty."
+    return "\n".join(names)
+
+
+def search_files(query: str) -> str:
+    workspace = WORKSPACE.resolve()
+    matches = []
+    for item in sorted(workspace.rglob("*")):
+        if should_skip(item) or not item.is_file():
+            continue
+        try:
+            lines = item.read_text(encoding="utf-8").splitlines()
+        except UnicodeDecodeError:
+            continue
+        for number, line in enumerate(lines, start=1):
+            if query in line:
+                relative = item.relative_to(workspace)
+                matches.append(f"{relative}:{number}: {line.strip()}")
+                if len(matches) >= 40:
+                    return "\n".join(matches)
+    if not matches:
+        return f"No matches for: {query}"
+    return "\n".join(matches)
 
 
 def read_file(path: str) -> str:
@@ -145,6 +227,12 @@ def run_tool(name: str, arguments: dict | None) -> str:
             if arguments:
                 raise ValueError("list_files takes no arguments.")
             return list_files()
+        if name == "list_dir":
+            args = ListDirArgs.model_validate(arguments)
+            return list_dir(args.path)
+        if name == "search_files":
+            args = SearchFilesArgs.model_validate(arguments)
+            return search_files(args.query)
         if name == "read_file":
             args = ReadFileArgs.model_validate(arguments)
             return read_file(args.path)
