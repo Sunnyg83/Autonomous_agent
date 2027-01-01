@@ -12,8 +12,11 @@ TASK = "Find and fix the bug in this repository and verify that all tests pass."
 
 SYSTEM = """You are a coding agent working only inside the workspace.
 Fix the bug in the source code. Do not edit test files.
-Use the tools to list files, read files, write source files, and run tests.
-Stop only after run_tests reports exit_code=0."""
+The expected value in a test is correct. If a test fails, the source code is wrong.
+Search before editing. Use list_dir and search_files to find the right file, then read_file.
+Prefer replace_in_file for a small fix. Use write_file only when a full rewrite is needed.
+If a test edit is refused, fix the source file that produced the wrong result.
+Run run_tests after the edit. Stop only after run_tests reports exit_code=0."""
 
 
 def tests_passed(result: str) -> bool:
@@ -58,7 +61,7 @@ def run_agent() -> bool:
         messages.append(
             {
                 "role": "user",
-                "content": "Tests have not passed yet. Keep using the tools until run_tests reports exit_code=0.",
+                "content": "Tests have not passed yet. The test expectation is correct. Fix the source code, do not edit tests, then run_tests until it reports exit_code=0.",
             }
         )
 
