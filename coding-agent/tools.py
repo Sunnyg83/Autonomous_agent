@@ -32,6 +32,12 @@ class SearchFilesArgs(BaseModel):
     query: str = Field(min_length=1)
 
 
+class ReplaceInFileArgs(BaseModel):
+    path: str = Field(min_length=1)
+    old: str = Field(min_length=1)
+    new: str
+
+
 TOOL_SCHEMAS = [
     {
         "type": "function",
@@ -94,8 +100,33 @@ TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            "name": "replace_in_file",
+            "description": "Replace one exact snippet in a source file. The old text must appear exactly once. Test files cannot be changed.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "File path relative to the workspace, such as shop/pricing.py.",
+                    },
+                    "old": {
+                        "type": "string",
+                        "description": "The exact text to replace. It must appear exactly once.",
+                    },
+                    "new": {
+                        "type": "string",
+                        "description": "The replacement text.",
+                    },
+                },
+                "required": ["path", "old", "new"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "write_file",
-            "description": "Replace one source file inside the workspace with new full text. Test files cannot be changed.",
+            "description": "Replace one source file inside the workspace with new full text. Prefer replace_in_file for a small fix. Test files cannot be changed.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -208,6 +239,22 @@ def write_file(path: str, content: str) -> str:
     return f"Wrote {path} ({len(content)} characters)."
 
 
+def replace_in_file(path: str, old: str, new: str) -> str:
+    target = resolve_in_workspace(path)
+    if is_test_path(target):
+        raise ValueError(f"Refusing to modify test file: {path}")
+    if not target.is_file():
+        raise ValueError(f"File not found: {path}")
+    text = target.read_text(encoding="utf-8")
+    count = text.count(old)
+    if count == 0:
+        raise ValueError(f"Snippet not found in {path}")
+    if count > 1:
+        raise ValueError(f"Snippet appears {count} times in {path}. Make old unique.")
+    target.write_text(text.replace(old, new, 1), encoding="utf-8")
+    return f"Replaced 1 occurrence in {path}."
+
+
 def run_tests() -> str:
     completed = subprocess.run(
         [sys.executable, "-m", "pytest", "-q"],
@@ -236,6 +283,9 @@ def run_tool(name: str, arguments: dict | None) -> str:
         if name == "read_file":
             args = ReadFileArgs.model_validate(arguments)
             return read_file(args.path)
+        if name == "replace_in_file":
+            args = ReplaceInFileArgs.model_validate(arguments)
+            return replace_in_file(args.path, args.old, args.new)
         if name == "write_file":
             args = WriteFileArgs.model_validate(arguments)
             return write_file(args.path, args.content)
